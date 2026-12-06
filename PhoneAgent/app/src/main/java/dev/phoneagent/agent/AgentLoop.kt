@@ -361,9 +361,9 @@ class AgentLoop(
                 when (action) {
                     is Action.Done -> return finish(RunOutcome.Success(action.summary))
                     is Action.Fail -> return finish(RunOutcome.Failed(action.reason))
-                    is Action.AskUser -> return finish(
-                        RunOutcome.Failed("The agent needs input: ${action.question}")
-                    )
+                    // D: asking the human is a WAITING state, not a failure — the run
+                    // ended because it needs an answer, and the UI says exactly that.
+                    is Action.AskUser -> return finish(RunOutcome.NeedsInput(action.question))
                     // P5-3: not terminal — ask for a forced capture, then flow through
                     // guard/act/verify like any other step (executor is a no-op).
                     is Action.RequestScreenshot -> options.onRequestScreenshot()

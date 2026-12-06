@@ -286,6 +286,7 @@ class AgentService : Service() {
                 dev.phoneagent.agent.RunStatus.DONE -> "Done"
                 dev.phoneagent.agent.RunStatus.UNVERIFIED -> "Done (unverified)"
                 dev.phoneagent.agent.RunStatus.FAILED -> "Failed"
+                dev.phoneagent.agent.RunStatus.AWAITING_INPUT -> "Waiting for you"
                 dev.phoneagent.agent.RunStatus.STOPPED -> "Stopped by you"
                 dev.phoneagent.agent.RunStatus.INTERRUPTED -> "Interrupted"
                 dev.phoneagent.agent.RunStatus.TIMED_OUT -> "Timed out"

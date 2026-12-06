@@ -1,5 +1,8 @@
 package dev.phoneagent.ui.settings
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -30,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -40,11 +45,15 @@ import dev.phoneagent.data.ObservationMode
 import dev.phoneagent.data.ProviderForm
 import dev.phoneagent.data.ProviderMigration
 import dev.phoneagent.data.ProviderProfile
+import dev.phoneagent.data.ProfileStore
 import dev.phoneagent.data.ProviderTemplates
 import dev.phoneagent.llm.EndpointVerdict
 import dev.phoneagent.llm.LocalOnlyPolicy
 import dev.phoneagent.llm.ProviderProtocol
+import dev.phoneagent.profile.ProfileSetup
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -674,6 +683,9 @@ fun SettingsScreen() {
         // ---------------------------------------------------------------- local model
         LocalModelSettings(settings)
 
+        // ---------------------------------------------------------------- profile memory (B)
+        ProfileMemoryCard()
+
         // ---------------------------------------------------------------- safety
         PolicySettings(settings)
         RiskSummaryCard()
@@ -685,6 +697,184 @@ fun SettingsScreen() {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+// ---------------------------------------------------------------- profile memory (B)
+
+private enum class ProfileStep { CONTACTS, CALENDAR, NOTIFICATIONS }
+
+/**
+ * Built-in profile setup: collects basic facts in app code (no model call), then asks
+ * for each optional permission ONE AT A TIME through the normal Android dialog with a
+ * reason. Saves short key=value lines the user can view and delete here. Never reads
+ * messages, passwords or photos; can never grant itself anything.
+ */
+@Composable
+private fun ProfileMemoryCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saved by remember { mutableStateOf(ProfileStore.load(context)) }
+    var step by remember { mutableStateOf<ProfileStep?>(null) }
+    var handled by remember { mutableStateOf(setOf<ProfileStep>()) }
+    var showSaved by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun nextStep(): ProfileStep? = when {
+        ProfileStep.CONTACTS !in handled &&
+            !ProfileSetup.isGranted(context, ProfileSetup.PERMISSION_CONTACTS) ->
+            ProfileStep.CONTACTS
+        ProfileStep.CALENDAR !in handled &&
+            !ProfileSetup.isGranted(context, ProfileSetup.PERMISSION_CALENDAR) ->
+            ProfileStep.CALENDAR
+        ProfileStep.NOTIFICATIONS !in handled &&
+            !ProfileSetup.isGranted(context, ProfileSetup.PERMISSION_NOTIFICATIONS) ->
+            ProfileStep.NOTIFICATIONS
+        else -> null
+    }
+
+    fun finishStep(current: ProfileStep, fact: (() -> Pair<String, String>)?) {
+        handled = handled + current
+        scope.launch {
+            if (fact != null) {
+                withContext(Dispatchers.IO) {
+                    val (key, value) = fact()
+                    ProfileStore.put(context, key, value)
+                }
+                saved = ProfileStore.load(context)
+            }
+            step = nextStep()
+        }
+    }
+
+    fun startSetup() {
+        busy = true
+        handled = setOf()
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                ProfileSetup.basicFacts(context).forEach { (key, value) ->
+                    ProfileStore.put(context, key, value)
+                }
+            }
+            saved = ProfileStore.load(context)
+            busy = false
+            step = nextStep()
+        }
+    }
+
+    val contactsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        finishStep(
+            ProfileStep.CONTACTS,
+            if (granted) {
+                {
+                    "contacts" to
+                        "accessible (${ProfileSetup.contactCount(context)} contacts)"
+                }
+            } else null,
+        )
+    }
+    val calendarLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        finishStep(
+            ProfileStep.CALENDAR,
+            if (granted) {
+                {
+                    "calendar" to
+                        "accessible (${ProfileSetup.calendarEventCount(context)} events)"
+                }
+            } else null,
+        )
+    }
+    val notificationsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        finishStep(
+            ProfileStep.NOTIFICATIONS,
+            if (granted) { { "notifications" to "granted (notification text is never read)" } } else null,
+        )
+    }
+
+    step?.let { current ->
+        val (title, reason) = when (current) {
+            ProfileStep.CONTACTS -> "Contacts" to
+                "Allow PhoneAgent to see your contacts? Only a count is saved " +
+                "(for example contacts=accessible (142)) — never names, never messages. " +
+                "Optional: you can skip this."
+            ProfileStep.CALENDAR -> "Calendar" to
+                "Allow PhoneAgent to see your calendar? Only an event count is saved " +
+                "(for example calendar=accessible (38)) — never event titles or details. " +
+                "Optional: you can skip this."
+            ProfileStep.NOTIFICATIONS -> "Notifications" to
+                "Allow notification access? Only the fact that access is granted is saved " +
+                "— notification text is never read or stored. Optional: you can skip this."
+        }
+        AlertDialog(
+            onDismissRequest = { finishStep(current, null) },
+            title = { Text(title) },
+            text = { Text(reason, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                TextButton(onClick = {
+                    // Close our rationale first; the system dialog takes over, and the
+                    // permission result resumes the sequence (one at a time).
+                    step = null
+                    when (current) {
+                        ProfileStep.CONTACTS ->
+                            contactsLauncher.launch(ProfileSetup.PERMISSION_CONTACTS)
+                        ProfileStep.CALENDAR ->
+                            calendarLauncher.launch(ProfileSetup.PERMISSION_CALENDAR)
+                        ProfileStep.NOTIFICATIONS ->
+                            notificationsLauncher.launch(ProfileSetup.PERMISSION_NOTIFICATIONS)
+                    }
+                }) { Text("Allow") }
+            },
+            dismissButton = {
+                TextButton(onClick = { finishStep(current, null) }) { Text("Skip") }
+            },
+        )
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Profile & memory", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Basic facts only: device model, Android version, language, time zone, " +
+                    "and installed app names. Each optional permission (contacts, calendar, " +
+                    "notifications) is asked one at a time with a reason — only counts or " +
+                    "status are saved. Messages, passwords and photos are never read, and " +
+                    "the app can never grant itself anything.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { startSetup() }, enabled = !busy) {
+                    Text(if (busy) "Setting up…" else "Set up profile")
+                }
+                OutlinedButton(onClick = { showSaved = !showSaved }) {
+                    Text(if (showSaved) "Hide" else "View saved memory")
+                }
+                TextButton(
+                    onClick = {
+                        ProfileStore.deleteAll(context)
+                        saved = ""
+                        showSaved = false
+                    },
+                    enabled = saved.isNotBlank(),
+                ) { Text("Delete all") }
+            }
+            if (showSaved) {
+                Text(
+                    saved.ifBlank { "(nothing saved yet)" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

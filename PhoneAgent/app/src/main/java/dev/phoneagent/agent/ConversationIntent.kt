@@ -18,7 +18,7 @@ data class ConversationIntent(
      *  - [CLARIFICATION_REQUIRED] — ambiguous or open-ended personal-info requests;
      *    nothing runs and nothing is silently interpreted as authorization.
      */
-    enum class Kind { CONVERSATION, DEVICE_TASK, CLARIFICATION_REQUIRED }
+    enum class Kind { CONVERSATION, DEVICE_TASK, CLARIFICATION_REQUIRED, PROFILE_SETUP }
 }
 
 /**
@@ -30,6 +30,8 @@ sealed interface ChatRoute {
     data class Reply(val text: String) : ChatRoute
     data class StartTask(val task: String, val ack: String) : ChatRoute
     data class AskClarification(val question: String) : ChatRoute
+    /** B: point at the built-in profile flow — no model call, no device scraping. */
+    data class ProfileSetup(val message: String) : ChatRoute
 }
 
 object ChatRouter {
@@ -38,6 +40,8 @@ object ChatRouter {
             ChatRoute.StartTask(intent.task.orEmpty().ifBlank { intent.reply }, intent.reply)
         ConversationIntent.Kind.CLARIFICATION_REQUIRED ->
             ChatRoute.AskClarification(intent.reply)
+        ConversationIntent.Kind.PROFILE_SETUP ->
+            ChatRoute.ProfileSetup(intent.reply)
         ConversationIntent.Kind.CONVERSATION ->
             ChatRoute.Reply(intent.reply)
     }
@@ -67,6 +71,30 @@ object ConversationIntentParser {
      * requests whose SCOPE is the whole device or the person, which no task text may
      * ever authorize implicitly.
      */
+    /**
+     * A: an explicit "task:" prefix is the USER's own marker — deterministic, local,
+     * and independent of what the model classified. The remainder of the message is
+     * the task verbatim. (Profile/memory goals are claimed even earlier, by
+     * [profileGoal] — they never reach the device loop.)
+     */
+    private val TASK_PREFIX = Regex(
+        """(?i)^\s*task\s*:\s*(.+)""",
+        setOf(RegexOption.DOT_MATCHES_ALL),
+    )
+
+    /** B: profile/memory goals are answered by the built-in in-app flow, never scraped. */
+    private val profileGoal = Regex(
+        "(?i)\\b(?:" +
+            "learn\\s+(?:stuff\\s+|things\\s+)?about\\s+me\\b" +
+            "|what\\s+do\\s+you\\s+know\\s+about\\s+me\\b" +
+            "|know\\s+(?:more\\s+)?about\\s+me\\b" +
+            "|(?:set\\s*up|setup|create|build)\\s+(?:my\\s+)?profile\\b" +
+            "|profile\\s+(?:setup|wizard)\\b" +
+            "|remember\\s+(?:things\\s+|stuff\\s+)?about\\s+me\\b" +
+            "|tell\\s+me\\s+about\\s+myself\\b" +
+            ")"
+    )
+
     private val ambiguousExploration = Regex(
         "(?i)\\b(?:" +
             "(?:explore|look through|go through|browse|search through|snoop through|dig through|check out)\\s+" +
@@ -79,6 +107,13 @@ object ConversationIntentParser {
             "|tell\\s+me\\s+everything\\s+about\\s+me\\b" +
             ")"
     )
+
+    private const val PROFILE_SETUP_REPLY =
+        "Profile setup lives in Settings → Profile & memory. I collect only basic facts " +
+            "(device model, Android version, language, time zone, installed app names) " +
+            "and ask before every permission — contacts, calendar, notifications — one at a " +
+            "time. I never read messages, passwords or photos, and you can view or delete " +
+            "everything that is saved."
 
     private const val DEFAULT_CLARIFICATION =
         "I need a bit more detail before I touch anything: what exactly should I look at or " +
@@ -99,6 +134,26 @@ object ConversationIntentParser {
         val reply = stringField("reply") ?: stringField("response")
         val task = stringField("task")
         val ambiguous = ambiguousExploration.containsMatchIn(userText)
+
+        // B first: profile/memory goals go to the built-in flow, whatever the model said
+        // and even behind a "task:" prefix — they are never scraped by the agent loop.
+        if (profileGoal.containsMatchIn(userText)) {
+            return ConversationIntent(
+                ConversationIntent.Kind.PROFILE_SETUP,
+                PROFILE_SETUP_REPLY,
+            )
+        }
+
+        // A: "task:" is the user's explicit marker — route deterministically to the
+        // agent loop even when the model classified the message as ordinary chat.
+        val prefixed = TASK_PREFIX.find(userText)?.groupValues?.getOrNull(1)?.trim()
+        if (!prefixed.isNullOrEmpty()) {
+            val taskLike = mode.equals("task", ignoreCase = true) ||
+                mode.equals("device_task", ignoreCase = true)
+            val ack = (if (taskLike) reply?.takeIf { it.isNotBlank() && !it.startsWith("{") } else null)
+                ?: "I understand. I'll start that as a device task."
+            return ConversationIntent(ConversationIntent.Kind.DEVICE_TASK, ack, prefixed)
+        }
 
         if (mode.equals("clarification", ignoreCase = true) ||
             mode.equals("clarify", ignoreCase = true) ||
@@ -146,7 +201,11 @@ object ConversationIntentParser {
             ConversationIntent(
                 ConversationIntent.Kind.CONVERSATION,
                 candidate.takeIf { it.isNotBlank() && !it.startsWith("{") }
-                    ?: "I'm here with you. What would you like to talk about?"
+                    // C: say WHY there is no normal reply instead of a generic filler —
+                    // the model's answer had no usable intent and no action matched.
+                    ?: "I couldn't read the assistant's reply as a chat or a task, so I'm " +
+                        "not guessing. If you meant a phone task, start your message with " +
+                        "\"task:\" — for example \"task: open Clock\"."
             )
         }
     }

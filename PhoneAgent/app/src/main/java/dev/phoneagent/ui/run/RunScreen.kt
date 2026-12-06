@@ -258,6 +258,9 @@ private fun OutcomeCard(outcome: RunOutcome) {
         is RunOutcome.Failed -> Triple(
             "Failed", MaterialTheme.colorScheme.error, outcome.reason
         )
+        is RunOutcome.NeedsInput -> Triple(
+            "Waiting for you", MaterialTheme.colorScheme.primary, outcome.question
+        )
         is RunOutcome.Aborted -> Triple(
             "Stopped", MaterialTheme.colorScheme.error, outcome.reason
         )
@@ -335,6 +338,7 @@ private fun statusLabel(status: RunStatus): String = when (status) {
     RunStatus.PAUSED -> "Paused"
     RunStatus.DONE -> "Done"
     RunStatus.FAILED -> "Failed"
+    RunStatus.AWAITING_INPUT -> "Waiting for you"
     RunStatus.STOPPED -> "Stopped"
     RunStatus.RECOVERING -> "Recovering"
     RunStatus.TIMED_OUT -> "Timed out"

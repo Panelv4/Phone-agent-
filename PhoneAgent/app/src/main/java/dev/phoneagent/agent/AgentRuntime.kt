@@ -81,6 +81,9 @@ object AgentRuntime {
         // at every run exit (stop() and the job's finally below).
         dev.phoneagent.policy.TaskAuthorizationTracker.grant(runId, task)
         val audit = AuditLog(context)
+        // E: a few lines of local profile memory ride along in the system prompt —
+        // read once per run (tiny cached file), never raw data, never a model call.
+        PromptBuilder.memorySummary = dev.phoneagent.data.ProfileStore.summary(context)
 
         var lastObservation: Observation? = null
 

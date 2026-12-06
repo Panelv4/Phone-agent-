@@ -11,6 +11,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Profile & memory (B): optional, asked one at a time from Settings with a
+         reason. Only counts/status are ever saved — never names or content. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
     <!-- Floating STOP button + status pill. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 

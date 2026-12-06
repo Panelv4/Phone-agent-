@@ -145,7 +145,10 @@ class AgentLoopTest {
     fun `ask_user ends the run with the question`() = runTest {
         val backend = ScriptedBackend(listOf("""{"action":"ask_user","params":{"question":"which network?"}}"""))
         val outcome = AgentLoop(backend, FakeScreen(listOf("h1")), RecordingRunner(), config()).run()
-        assertTrue((outcome as RunOutcome.Failed).reason.contains("which network?"))
+        // D: ask_user must surface as NeedsInput ("Waiting for you"), not Failed.
+        assertTrue("ask_user outcome was $outcome", outcome is RunOutcome.NeedsInput)
+        assertTrue((outcome as RunOutcome.NeedsInput).question.contains("which network?"))
+        assertEquals(RunStatus.AWAITING_INPUT, statusForOutcome(outcome, null))
     }
 
     @Test

@@ -1,2 +1,2 @@
-tests=593 failures=0 errors=0 skipped=0 suites=57
+tests=603 failures=0 errors=0 skipped=0 suites=58
 all tests passed

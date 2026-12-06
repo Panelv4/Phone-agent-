@@ -100,13 +100,17 @@ data class LoopConfig(
  */
 enum class RunStatus {
     IDLE, RUNNING, AWAITING_MODEL, ACTING, PAUSED,
-    DONE, FAILED, STOPPED, RECOVERING, TIMED_OUT, UNVERIFIED, INTERRUPTED
+    DONE, FAILED, STOPPED, RECOVERING, TIMED_OUT, UNVERIFIED, INTERRUPTED,
+    /** D: the agent asked a question — the run waits for the human, it did not fail. */
+    AWAITING_INPUT
 }
 
 /** Why a run ended, in terms a user can act on. */
 sealed interface RunOutcome {
     data class Success(val summary: String) : RunOutcome
     data class Failed(val reason: String) : RunOutcome
+    /** D: the agent used ask_user — display as "Waiting for you", never as a failure. */
+    data class NeedsInput(val question: String) : RunOutcome
     data object StoppedByUser : RunOutcome
     data class Aborted(val reason: String) : RunOutcome
     /** The model request or the run budget ran out of time. */
@@ -123,6 +127,7 @@ fun statusForOutcome(outcome: RunOutcome, lastStepVerified: Boolean?): RunStatus
         is RunOutcome.Success ->
             if (lastStepVerified == false) RunStatus.UNVERIFIED else RunStatus.DONE
         is RunOutcome.Failed -> RunStatus.FAILED
+        is RunOutcome.NeedsInput -> RunStatus.AWAITING_INPUT
         is RunOutcome.TimedOut -> RunStatus.TIMED_OUT
         is RunOutcome.Aborted -> RunStatus.FAILED
         RunOutcome.StoppedByUser -> RunStatus.STOPPED

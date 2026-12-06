@@ -15,6 +15,11 @@ class RunStatusTaxonomyTest {
         assertEquals(RunStatus.DONE, statusForOutcome(RunOutcome.Success("ok"), null))
         assertEquals(RunStatus.UNVERIFIED, statusForOutcome(RunOutcome.Success("ok"), false))
         assertEquals(RunStatus.FAILED, statusForOutcome(RunOutcome.Failed("boom"), null))
+        // D: a question for the human is WAITING, never a failure.
+        assertEquals(
+            RunStatus.AWAITING_INPUT,
+            statusForOutcome(RunOutcome.NeedsInput("which network?"), null),
+        )
         assertEquals(RunStatus.TIMED_OUT, statusForOutcome(RunOutcome.TimedOut("slow"), null))
         assertEquals(RunStatus.FAILED, statusForOutcome(RunOutcome.Aborted("limit"), null))
         assertEquals(RunStatus.STOPPED, statusForOutcome(RunOutcome.StoppedByUser, null))
